@@ -1,0 +1,67 @@
+name: 中国联通每日任务
+
+on:
+  schedule:
+    # GitHub Actions 的 cron 用 UTC 时间，比北京时间慢 8 小时
+    # 每天北京时间 08:00 跑 → UTC 00:00 → "0 0 * * *"
+    # 可加多个时刻，例如 08:00 与 20:00：
+    #   - cron: '0 0 * * *'    # 北京 08:00
+    #   - cron: '0 12 * * *'   # 北京 20:00
+    - cron: '0 0 * * *'
+  workflow_dispatch:   # 允许手动点 Run 测试
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 安装依赖
+        run: pip install requests pycryptodome openpyxl
+
+      - name: 生成账号与配置文件
+        env:
+          # ↓ 这两个 Secret 需要在仓库 Settings → Secrets → Actions 里添加
+          ACCOUNTS: ${{ secrets.UNICOM_ACCOUNTS }}
+          SETTINGS: ${{ secrets.UNICOM_SETTINGS }}
+          # 把数据目录指到工作区，避免写用户主目录
+          CMF_DATA_DIR: ${{ github.workspace }}/data
+        run: |
+          mkdir -p "$CMF_DATA_DIR"
+          if [ -z "$ACCOUNTS" ]; then
+            echo "❌ 缺少 Secret: UNICOM_ACCOUNTS"; exit 1
+          fi
+          # 把每行 token#appId 转成 accounts.json
+          python - "$CMF_DATA_DIR" <<'PY'
+          import os, sys, json
+          data_dir = sys.argv[1]
+          lines = [x.strip() for x in os.environ["ACCOUNTS"].replace("&", "\n").splitlines() if x.strip()]
+          accounts = [{"id": "a%06d" % i, "config": c, "note": "", "enabled": True,
+                       "last_time": "", "last_status": "", "last_balance": ""}
+                      for i, c in enumerate(lines)]
+          with open(os.path.join(data_dir, "accounts.json"), "w", encoding="utf-8") as f:
+              json.dump(accounts, f, ensure_ascii=False, indent=2)
+          print("已写入 %d 个账号" % len(accounts))
+          PY
+          # 可选：自定义 settings.json（模块开关、推送等）
+          if [ -n "$SETTINGS" ]; then
+            printf '%s' "$SETTINGS" > "$CMF_DATA_DIR/settings.json"
+            echo "已写入 settings.json"
+          fi
+
+      - name: 运行日常任务（无界面 CLI）
+        env:
+          CMF_DATA_DIR: ${{ github.workspace }}/data
+          TZ: Asia/Shanghai
+          # 首次测试建议：把下面这行取消注释，只查询不做任务，验证 token 是否有效
+          # 确认日志正常后再注释回去，正式执行签到和任务
+          # UNICOM_TEST_MODE: query
+        run: python main.py --cli
