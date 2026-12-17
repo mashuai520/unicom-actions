@@ -63,5 +63,5 @@ jobs:
           TZ: Asia/Shanghai
           # 首次测试建议：把下面这行取消注释，只查询不做任务，验证 token 是否有效
           # 确认日志正常后再注释回去，正式执行签到和任务
-          # UNICOM_TEST_MODE: query
+          UNICOM_TEST_MODE: query
         run: python main.py --cli
